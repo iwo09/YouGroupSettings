@@ -1,0 +1,39 @@
+name: Build dylib
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+
+jobs:
+  build:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install tools
+        run: brew install ldid dpkg
+
+      - name: Install Theos
+        run: |
+          git clone --recursive --depth=1 https://github.com/theos/theos.git "$HOME/theos"
+          echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
+
+      - name: Install headers
+        run: |
+          git clone --depth=1 https://github.com/PoomSmart/YouTubeHeader.git "$HOME/theos/include/YouTubeHeader"
+          git clone --depth=1 https://github.com/PoomSmart/PSHeader.git "$HOME/theos/include/PSHeader"
+
+      - name: Build dylib
+        run: make clean all
+
+      - name: Collect output
+        run: |
+          mkdir -p out
+          cp .theos/obj/YouGroupSettings.dylib out/
+          cp -R "layout/Library/Application Support/YouGroupSettings.bundle" out/
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: YouGroupSettings-dylib
+          path: out/
