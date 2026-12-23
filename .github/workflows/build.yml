@@ -1,39 +1,72 @@
-name: Build dylib
+name: Build YouGroupSettings
 
 on:
   workflow_dispatch:
   push:
-    branches: [main]
+    branches: [ main ]
+    paths-ignore:
+      - 'README*'
+      - 'LICENSE*'
+      - '.github/**'
+
+env:
+  THEOS: /opt/theos
 
 jobs:
   build:
-    runs-on: macos-latest
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        scheme:
+          - rootful
+          - rootless
+          - roothide
+
     steps:
-      - uses: actions/checkout@v4
-
-      - name: Install tools
-        run: brew install ldid dpkg
-
-      - name: Install Theos
-        run: |
-          git clone --recursive --depth=1 https://github.com/theos/theos.git "$HOME/theos"
-          echo "THEOS=$HOME/theos" >> "$GITHUB_ENV"
-
-      - name: Install headers
-        run: |
-          git clone --depth=1 https://github.com/PoomSmart/YouTubeHeader.git "$HOME/theos/include/YouTubeHeader"
-          git clone --depth=1 https://github.com/PoomSmart/PSHeader.git "$HOME/theos/include/PSHeader"
-
-      - name: Build dylib
-        run: make clean all
-
-      - name: Collect output
-        run: |
-          mkdir -p out
-          cp .theos/obj/YouGroupSettings.dylib out/
-          cp -R "layout/Library/Application Support/YouGroupSettings.bundle" out/
-
-      - uses: actions/upload-artifact@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
         with:
-          name: YouGroupSettings-dylib
-          path: out/
+          submodules: recursive
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential clang lld llvm make perl git curl zip unzip \
+            python3 xz-utils zstd fakeroot dpkg
+
+      - name: Setup Theos
+        run: |
+          git clone --depth=1 --recursive https://github.com/theos/theos.git "$THEOS"
+          echo "$THEOS/bin" >> "$GITHUB_PATH"
+
+      - name: Setup iOS SDK & toolchain
+        env:
+          THEOS_SDK_URL: ${{ secrets.THEOS_SDK_URL }}
+          THEOS_TOOLCHAIN_URL: ${{ secrets.THEOS_TOOLCHAIN_URL }}
+        run: |
+          mkdir -p "$THEOS/sdks"
+          if [ -n "$THEOS_SDK_URL" ]; then
+            curl -fsSL "$THEOS_SDK_URL" -o /tmp/sdk.tar.xz
+            tar -xf /tmp/sdk.tar.xz -C "$THEOS/sdks"
+          fi
+          if [ -n "$THEOS_TOOLCHAIN_URL" ]; then
+            curl -fsSL "$THEOS_TOOLCHAIN_URL" -o /tmp/toolchain.tar.xz
+            tar -xf /tmp/toolchain.tar.xz -C "$THEOS"
+          fi
+
+      - name: Build package (${{ matrix.scheme }})
+        run: |
+          if [ "${{ matrix.scheme }}" = "rootful" ]; then
+            make clean package FINALPACKAGE=1
+          else
+            make clean package FINALPACKAGE=1 THEOS_PACKAGE_SCHEME=${{ matrix.scheme }}
+          fi
+
+      - name: Upload deb artifact (${{ matrix.scheme }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: YouGroupSettings-${{ matrix.scheme }}
+          path: packages/*.deb
+          if-no-files-found: error
